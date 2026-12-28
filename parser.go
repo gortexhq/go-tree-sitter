@@ -20,7 +20,7 @@ import (
 	"sync/atomic"
 	"unsafe"
 
-	"github.com/mattn/go-pointer"
+	"github.com/gortexhq/go-tree-sitter/internal/pointer"
 )
 
 // A stateful object that this is used to produce a [Tree] based on some

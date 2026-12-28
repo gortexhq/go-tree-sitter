@@ -16,7 +16,7 @@ import (
 	"strings"
 	"unsafe"
 
-	"github.com/mattn/go-pointer"
+	"github.com/gortexhq/go-tree-sitter/internal/pointer"
 )
 
 type Query struct {

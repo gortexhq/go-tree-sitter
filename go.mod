@@ -3,7 +3,6 @@ module github.com/gortexhq/go-tree-sitter
 go 1.23
 
 require (
-	github.com/mattn/go-pointer v0.0.1
 	github.com/stretchr/testify v1.10.0
 	github.com/tree-sitter/tree-sitter-c v0.23.4
 	github.com/tree-sitter/tree-sitter-cpp v0.23.4
