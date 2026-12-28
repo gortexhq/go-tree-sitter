@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
+	. "github.com/gortexhq/go-tree-sitter"
 	"github.com/stretchr/testify/assert"
-	. "github.com/tree-sitter/go-tree-sitter"
 	tree_sitter_go "github.com/tree-sitter/tree-sitter-go/bindings/go"
 )
 

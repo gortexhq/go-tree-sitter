@@ -3,8 +3,8 @@ package tree_sitter_test
 import (
 	"testing"
 
+	. "github.com/gortexhq/go-tree-sitter"
 	"github.com/stretchr/testify/assert"
-	. "github.com/tree-sitter/go-tree-sitter"
 )
 
 func TestLookaheadIterator(t *testing.T) {
