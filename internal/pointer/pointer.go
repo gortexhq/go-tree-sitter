@@ -85,3 +85,14 @@ func Unref(ptr unsafe.Pointer) {
 	s.mu.Unlock()
 	C.free(ptr)
 }
+
+// Len reports how many values are saved and not yet released. Tests use it to
+// find leaks.
+func Len() (n int) {
+	for i := range shards {
+		shards[i].mu.Lock()
+		n += len(shards[i].store)
+		shards[i].mu.Unlock()
+	}
+	return n
+}
