@@ -1,3 +1,29 @@
+> ## This is a fork
+>
+> This is `github.com/gortexhq/go-tree-sitter`, a fork of
+> [tree-sitter/go-tree-sitter](https://github.com/tree-sitter/go-tree-sitter) at
+> **v0.25.0** (commit `adc13ff`), maintained for
+> [Gortex](https://github.com/zzet/gortex). The license is upstream's,
+> unchanged.
+>
+> What differs:
+>
+> * The module path is `github.com/gortexhq/go-tree-sitter`, so it can be
+>   required without a `replace` line.
+> * `github.com/mattn/go-pointer` is replaced by `internal/pointer`, which
+>   splits its one locked map into 64 shards. Every parse goes through that
+>   map, so parsers running in parallel queued on one lock. No upstream pull
+>   request is open for this change.
+> * The options of a parse are released when it returns. Upstream keeps them,
+>   so every parse with options leaks
+>   ([#55](https://github.com/tree-sitter/go-tree-sitter/issues/55)).
+>
+> A program must not link this module together with
+> `github.com/tree-sitter/go-tree-sitter`: each compiles its own copy of the
+> tree-sitter C library.
+>
+> The work is on the `gortex` branch. The rest of this file is upstream's.
+
 # Go Tree-sitter
 
 [![CI][ci]](https://github.com/tree-sitter/py-tree-sitter/actions/workflows/ci.yml)
