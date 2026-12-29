@@ -26,6 +26,10 @@
 
 static const int32_t BYTE_ORDER_MARK = 0xFEFF;
 
+// How often one external scan may ask for the next character after the end of
+// the text. A scanner looks a few characters ahead at most.
+static const uint32_t MAX_ADVANCES_AT_END = 1000;
+
 static const TSRange DEFAULT_RANGE = {
   .start_point = {
     .row = 0,
@@ -253,7 +257,15 @@ static void ts_lexer__do_advance(Lexer *self, bool skip) {
 // chunk of source code if needed.
 static void ts_lexer__advance(TSLexer *_self, bool skip) {
   Lexer *self = (Lexer *)_self;
-  if (!self->chunk) return;
+  if (!self->chunk) {
+    // Nothing changes here any more, so a scanner that waits for a certain
+    // character would wait forever.
+    ScannerExit *scanner_exit = self->scanner_exit;
+    if (scanner_exit && ++scanner_exit->advances_at_end > MAX_ADVANCES_AT_END) {
+      scanner_exit_take(scanner_exit->target);
+    }
+    return;
+  }
 
   if (skip) {
     LOG("skip", self->data.lookahead)

@@ -520,11 +520,23 @@ static bool ts_parser__external_scanner_scan(
       self->language,
       external_lex_state
     );
-    return self->language->external_scanner.scan(
+    ScannerExit scanner_exit;
+    scanner_exit.advances_at_end = 0;
+    if (scanner_exit_set(scanner_exit.target)) {
+      // The scanner went on after the end of the text. It was left in the middle
+      // of its work, so it must not scan again: the parse ends here.
+      self->lexer.scanner_exit = NULL;
+      self->has_scanner_error = true;
+      return false;
+    }
+    self->lexer.scanner_exit = &scanner_exit;
+    bool result = self->language->external_scanner.scan(
       self->external_scanner_payload,
       &self->lexer.data,
       valid_external_tokens
     );
+    self->lexer.scanner_exit = NULL;
+    return result;
   }
 }
 

@@ -120,3 +120,47 @@ func TestScannerStateTooLongAfterEdit(t *testing.T) {
 		t.Fatalf("new tree has %d children", got)
 	}
 }
+
+// A scanner that does not see the end of the text would never return. The parse
+// ends without a tree, and the parser stays usable.
+func TestScannerThatMissesTheEnd(t *testing.T) {
+	growing, golang := NewLanguage(growingstate.Language()), NewLanguage(tree_sitter_go.Language())
+	parser := NewParser()
+	defer parser.Close()
+	check := func(language *Language, source, want string) {
+		t.Helper()
+		if err := parser.SetLanguage(language); err != nil {
+			t.Fatal(err)
+		}
+		tree := parser.Parse([]byte(source), nil)
+		if tree == nil {
+			if want != "" {
+				t.Fatalf("no tree for %q", source)
+			}
+			return
+		}
+		defer tree.Close()
+		if got := tree.RootNode().ToSexp(); got != want {
+			t.Fatalf("wrong tree for %q: %s", source, got)
+		}
+	}
+	for _, source := range []string{"/", "b.(name)/text", "*"} {
+		check(growing, source, "")
+		check(growing, "b/text\n.", "(source (token) (token) (token))")
+		check(growing, source, "")
+		check(golang, "package a\n", "(source_file (package_clause (package_identifier)))")
+	}
+	check(growing, "+", "(source (token))")
+
+	// The end can also be the end of a part of the text.
+	if err := parser.SetLanguage(growing); err != nil {
+		t.Fatal(err)
+	}
+	if err := parser.SetIncludedRanges([]Range{{StartByte: 0, EndByte: 3, EndPoint: NewPoint(0, 3)}}); err != nil {
+		t.Fatal(err)
+	}
+	if tree := parser.Parse([]byte("/ab\n."), nil); tree != nil {
+		tree.Close()
+		t.Fatal("got a tree")
+	}
+}

@@ -1,5 +1,6 @@
 // Package growingstate is a small language for tests of the runtime. Its
-// external scanner can keep a state of any length.
+// external scanner can keep a state of any length, and go on after the end of
+// the text.
 package growingstate
 
 /*

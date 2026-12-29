@@ -5,6 +5,7 @@
 extern "C" {
 #endif
 
+#include <setjmp.h>
 #include "./length.h"
 #include "./subtree.h"
 #include "tree_sitter/api.h"
@@ -14,6 +15,26 @@ typedef struct {
   uint32_t value;
   bool valid;
 } ColumnData;
+
+// A way out of an external scanner that never returns.
+typedef struct {
+  jmp_buf target;
+  uint32_t advances_at_end;
+} ScannerExit;
+
+// None of these saves the signal mask, which would be a system call for each
+// scan. On Windows, the jump must not unwind the stack, because that depends on
+// unwind data for every frame. No scanner has anything to run on the way.
+#if defined(_WIN64) && defined(__x86_64__)
+#define scanner_exit_set(target) _setjmp(target, NULL)
+#define scanner_exit_take(target) longjmp(target, 1)
+#elif defined(_WIN32)
+#define scanner_exit_set(target) setjmp(target)
+#define scanner_exit_take(target) longjmp(target, 1)
+#else
+#define scanner_exit_set(target) _setjmp(target)
+#define scanner_exit_take(target) _longjmp(target, 1)
+#endif
 
 typedef struct {
   TSLexer data;
@@ -33,6 +54,7 @@ typedef struct {
   uint32_t lookahead_size;
   bool did_get_column;
   ColumnData column_data;
+  ScannerExit *scanner_exit; // set while an external scanner runs
 
   char debug_buffer[TREE_SITTER_SERIALIZATION_BUFFER_SIZE];
 } Lexer;

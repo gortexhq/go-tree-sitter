@@ -6,6 +6,9 @@
 //   (name)  a token that adds four bytes for each byte of the name
 //   -       a token that empties the state
 //   .       a token that leaves the state as it is
+//   /text   a token up to the end of the line; without one, the scan never ends
+//   +       a token whose scan goes on for 1000 steps after the end of the text
+//   *       the same with one step more
 
 #include "parser.h"
 
@@ -151,6 +154,15 @@ static bool scanner_scan(void *payload, TSLexer *lexer, const bool *valid_symbol
       break;
     case '.':
       break;
+    case '/':
+      while (lexer->lookahead != '\n') lexer->advance(lexer, false);
+      break;
+    case '+':
+    case '*': {
+      int steps = lexer->lookahead == '+' ? 1000 : 1001;
+      while (steps-- > 0) lexer->advance(lexer, false);
+      break;
+    }
     default:
       return false;
   }
