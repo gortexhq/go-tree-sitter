@@ -83,6 +83,17 @@ static const unsigned MAX_SUMMARY_DEPTH = 16;
 static const unsigned MAX_COST_DIFFERENCE = 18 * ERROR_COST_PER_SKIPPED_TREE;
 static const unsigned OP_COUNT_PER_PARSER_TIMEOUT_CHECK = 100;
 
+// An external scanner writes its state without knowing how much room there is,
+// so the room has to be there before the call. Before each scan the scanner
+// holds a state of at most TREE_SITTER_SERIALIZATION_BUFFER_SIZE bytes, and it
+// can only add to it from the text that the scan reads. The first constant
+// leaves room for that state and for what a scan adds without reading, the
+// second one is the room per byte read. Scanners store at most four bytes per
+// byte read (one `int32_t` per character). A scanner that writes even more than
+// this still overwrites other memory, and the process ends after that.
+static const uint32_t SCANNER_STATE_BASE_CAPACITY = 16 * TREE_SITTER_SERIALIZATION_BUFFER_SIZE;
+static const uint32_t SCANNER_STATE_CAPACITY_PER_BYTE = 16;
+
 typedef struct {
   Subtree token;
   Subtree last_external_token;
@@ -103,6 +114,8 @@ struct TSParser {
   TokenCache token_cache;
   ReusableNode reusable_node;
   void *external_scanner_payload;
+  char *scanner_state;
+  size_t scanner_state_capacity;
   FILE *dot_graph_file;
   TSClock end_clock;
   TSDuration timeout_duration;
@@ -393,23 +406,69 @@ static void ts_parser__external_scanner_destroy(
   self->external_scanner_payload = NULL;
 }
 
-static unsigned ts_parser__external_scanner_serialize(
-  TSParser *self
+static void ts_parser__free_scanner_state(TSParser *self) {
+  free(self->scanner_state);
+  self->scanner_state = NULL;
+  self->scanner_state_capacity = 0;
+}
+
+// Make room for the state after a scan that read `bytes_read` bytes. The
+// memory beyond the state itself is never touched, so the system does not have
+// to provide it. This uses `malloc` directly because the replaceable allocation
+// functions end the process when there is no memory, and here it is enough to
+// give up on this parse.
+static bool ts_parser__reserve_scanner_state(TSParser *self, uint32_t bytes_read) {
+  uint64_t needed = SCANNER_STATE_BASE_CAPACITY +
+    (uint64_t)bytes_read * SCANNER_STATE_CAPACITY_PER_BYTE;
+  if (needed <= self->scanner_state_capacity) return true;
+
+  uint64_t doubled = (uint64_t)self->scanner_state_capacity * 2;
+  if (needed < doubled) needed = doubled;
+  ts_parser__free_scanner_state(self);
+  if (needed > SIZE_MAX / 2) return false;
+  self->scanner_state = malloc((size_t)needed);
+  if (!self->scanner_state) return false;
+  self->scanner_state_capacity = (size_t)needed;
+  return true;
+}
+
+// Returns the scanner's state and stores its length in `length`. Returns NULL
+// and sets `has_scanner_error` if the state is too long to be kept.
+static const char *ts_parser__external_scanner_serialize(
+  TSParser *self,
+  uint32_t bytes_read,
+  uint32_t *length
 ) {
   if (ts_language_is_wasm(self->language)) {
-    return ts_wasm_store_call_scanner_serialize(
+    *length = ts_wasm_store_call_scanner_serialize(
       self->wasm_store,
       (uintptr_t)self->external_scanner_payload,
       self->lexer.debug_buffer
     );
-  } else {
-    uint32_t length = self->language->external_scanner.serialize(
-      self->external_scanner_payload,
-      self->lexer.debug_buffer
-    );
-    ts_assert(length <= TREE_SITTER_SERIALIZATION_BUFFER_SIZE);
-    return length;
+    return self->lexer.debug_buffer;
   }
+
+  *length = 0;
+  if (!ts_parser__reserve_scanner_state(self, bytes_read)) {
+    self->has_scanner_error = true;
+    return NULL;
+  }
+
+  *length = self->language->external_scanner.serialize(
+    self->external_scanner_payload,
+    self->scanner_state
+  );
+
+  // The scanner has already written outside of its buffer. Nothing can be
+  // trusted after that, with or without assertions.
+  if (*length > self->scanner_state_capacity) abort();
+
+  if (*length > TREE_SITTER_SERIALIZATION_BUFFER_SIZE) {
+    LOG("scanner_state_too_long length:%u", *length);
+    self->has_scanner_error = true;
+    return NULL;
+  }
+  return self->scanner_state;
 }
 
 static void ts_parser__external_scanner_deserialize(
@@ -526,6 +585,7 @@ static Subtree ts_parser__lex(
   Length error_start_position = length_zero();
   Length error_end_position = length_zero();
   uint32_t lookahead_end_byte = 0;
+  const char *external_scanner_state = NULL;
   uint32_t external_scanner_state_len = 0;
   bool external_scanner_state_changed = false;
   ts_lexer_reset(&self->lexer, start_position);
@@ -549,10 +609,15 @@ static Subtree ts_parser__lex(
       ts_lexer_finish(&self->lexer, &lookahead_end_byte);
 
       if (found_token) {
-        external_scanner_state_len = ts_parser__external_scanner_serialize(self);
+        external_scanner_state = ts_parser__external_scanner_serialize(
+          self,
+          self->lexer.current_position.bytes - current_position.bytes,
+          &external_scanner_state_len
+        );
+        if (self->has_scanner_error) return NULL_SUBTREE;
         external_scanner_state_changed = !ts_external_scanner_state_eq(
           ts_subtree_external_scanner_state(external_token),
-          self->lexer.debug_buffer,
+          external_scanner_state,
           external_scanner_state_len
         );
 
@@ -686,7 +751,7 @@ static Subtree ts_parser__lex(
       MutableSubtree mut_result = ts_subtree_to_mut_unsafe(result);
       ts_external_scanner_state_init(
         &mut_result.ptr->external_scanner_state,
-        self->lexer.debug_buffer,
+        external_scanner_state,
         external_scanner_state_len
       );
       mut_result.ptr->has_external_scanner_state_change = external_scanner_state_changed;
@@ -1970,6 +2035,7 @@ void ts_parser_delete(TSParser *self) {
   }
   ts_wasm_store_delete(self->wasm_store);
   ts_lexer_delete(&self->lexer);
+  ts_parser__free_scanner_state(self);
   ts_parser__set_cached_token(self, 0, NULL_SUBTREE, NULL_SUBTREE);
   ts_subtree_pool_delete(&self->tree_pool);
   reusable_node_delete(&self->reusable_node);
@@ -2060,6 +2126,9 @@ const TSRange *ts_parser_included_ranges(const TSParser *self, uint32_t *count) 
 
 void ts_parser_reset(TSParser *self) {
   ts_parser__external_scanner_destroy(self);
+  if (self->scanner_state_capacity > SCANNER_STATE_BASE_CAPACITY) {
+    ts_parser__free_scanner_state(self);
+  }
   if (self->wasm_store) {
     ts_wasm_store_reset(self->wasm_store);
   }
